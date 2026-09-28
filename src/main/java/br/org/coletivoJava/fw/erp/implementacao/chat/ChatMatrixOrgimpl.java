@@ -1255,6 +1255,61 @@ public class ChatMatrixOrgimpl
 
     }
 
+    /**
+     * Define quem publica a mídia na sala: o próprio usuário (ex.: o contato que
+     * mandou o arquivo pelo WhatsApp) ou, se não houver token para ele, o usuário
+     * do sistema - melhor sair como @auxiliadora do que perder o arquivo.
+     *
+     * @return o usuário que publica, ou null para publicar como sistema
+     */
+    private ComoUsuarioChat getAutorPublicacaoMidia(ComoChatSalaBean pSala, ComoUsuarioChat pUsuario, FabApiRestIntMatrixChatSalas pApi) {
+        if (pUsuario == null || pUsuario.getCodigoUsuario() == null
+                || pUsuario.getCodigoUsuario().equals(getUsuarioAdmin().getCodigoUsuario())) {
+            return null;
+        }
+        try {
+            if (!validarTokenOuGerarNovo(pUsuario, pUsuario.getCodigoUsuario(), null)) {
+                logToken(FabMensagens.ALERTA, "Sem token para " + pUsuario.getCodigoUsuario()
+                        + "; a mídia será publicada como sistema na sala " + pSala.getApelido());
+                return null;
+            }
+            final String codigoUsuario = pUsuario.getCodigoUsuario();
+            if (pSala.getUsuarios() == null || !pSala.getUsuarios().stream()
+                    .anyMatch(usr -> codigoUsuario.equals(usr.getCodigoUsuario()))) {
+                salaAdicionarMembro(pSala, codigoUsuario);
+            }
+            if (!pApi.getGestaoToken(pUsuario).isTemTokemAtivo()) {
+                logToken(FabMensagens.ALERTA, "Token inativo para " + codigoUsuario
+                        + "; a mídia será publicada como sistema na sala " + pSala.getApelido());
+                return null;
+            }
+            return pUsuario;
+        } catch (Throwable t) {
+            logToken(FabMensagens.ALERTA, "Falha preparando " + pUsuario.getCodigoUsuario() + " para publicar mídia na sala "
+                    + pSala.getApelido() + "; será publicada como sistema. " + t.getClass().getSimpleName() + ": " + t.getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * Publica o evento de mídia (arquivo já enviado ao servidor) em nome do
+     * autor; se o servidor recusar, repete como sistema.
+     */
+    private ItfRespostaWebServiceSimples publicarEventoMidia(FabApiRestIntMatrixChatSalas pApi, ComoChatSalaBean pSala,
+            ComoUsuarioChat pUsuario, String pCodigoMensagem, String pNomeArquivo, String pUri) {
+        ComoUsuarioChat autor = getAutorPublicacaoMidia(pSala, pUsuario, pApi);
+        if (autor != null) {
+            ItfRespostaWebServiceSimples resp = pApi.getAcao(autor, pSala.getCodigoChat(), pCodigoMensagem, pNomeArquivo, pUri).getResposta();
+            if (resp != null && resp.isSucesso()) {
+                return resp;
+            }
+            logToken(FabMensagens.ALERTA, "Matrix recusou a mídia publicada por " + autor.getCodigoUsuario() + " na sala "
+                    + pSala.getApelido() + "; repetindo como sistema. resposta="
+                    + (resp == null ? "null" : resp.getCodigoResposta() + " " + resp.getRespostaTexto()));
+        }
+        return pApi.getAcao(pSala.getCodigoChat(), pCodigoMensagem, pNomeArquivo, pUri).getResposta();
+    }
+
     @Override
     public String salaEnviarImagem(ComoChatSalaBean pSala, ComoUsuarioChat pUsuario, String pCodigoMensagem, String pNomeArquivo, InputStream pInput) throws ErroConexaoServicoChat {
         if (pInput == null) {
@@ -1275,8 +1330,8 @@ public class ChatMatrixOrgimpl
         }
         String uriImagem = resp.getRespostaComoObjetoJson().getString("content_uri");
         System.out.println("Enviando imagem com uri" + uriImagem);
-        ItfRespostaWebServiceSimples respEnvioImagem = FabApiRestIntMatrixChatSalas.SALA_ENVIAR_MENSAGEM_IMAGEM.
-                getAcao(pSala.getCodigoChat(), codigoMensagem, pNomeArquivo, uriImagem).getResposta();
+        ItfRespostaWebServiceSimples respEnvioImagem = publicarEventoMidia(FabApiRestIntMatrixChatSalas.SALA_ENVIAR_MENSAGEM_IMAGEM,
+                pSala, pUsuario, codigoMensagem, pNomeArquivo, uriImagem);
 
         return respEnvioImagem.getRespostaComoObjetoJson().getString("event_id");
 
@@ -1301,8 +1356,8 @@ public class ChatMatrixOrgimpl
             codigoMensagem = String.valueOf((new Date().getTime() + pInput.hashCode() + pUsuario.hashCode()));
         }
         String uriImagem = resp.getRespostaComoObjetoJson().getString("content_uri");
-        ItfRespostaWebServiceSimples respEnvioImagem = FabApiRestIntMatrixChatSalas.SALA_ENVIAR_MENSAGEM_DOCUMENTO.
-                getAcao(pSala.getCodigoChat(), codigoMensagem, pNomeArquivo, uriImagem).getResposta();
+        ItfRespostaWebServiceSimples respEnvioImagem = publicarEventoMidia(FabApiRestIntMatrixChatSalas.SALA_ENVIAR_MENSAGEM_DOCUMENTO,
+                pSala, pUsuario, codigoMensagem, pNomeArquivo, uriImagem);
 
         return respEnvioImagem.getRespostaComoObjetoJson().getString("event_id");
 
@@ -1339,8 +1394,8 @@ public class ChatMatrixOrgimpl
             throw new ErroConexaoServicoChat("Falha registrando arquivo no serviço de mensagens");
         }
         String uriImagem = resp.getRespostaComoObjetoJson().getString("content_uri");
-        ItfRespostaWebServiceSimples respEnvioImagem = FabApiRestIntMatrixChatSalas.SALA_ENVIAR_MENSAGEM_AUDIO.
-                getAcao(pSala.getCodigoChat(), codigoMensagem, pNomeArquivo, uriImagem).getResposta();
+        ItfRespostaWebServiceSimples respEnvioImagem = publicarEventoMidia(FabApiRestIntMatrixChatSalas.SALA_ENVIAR_MENSAGEM_AUDIO,
+                pSala, pUsuario, codigoMensagem, pNomeArquivo, uriImagem);
         if (!respEnvioImagem.isSucesso()) {
 
             throw new ErroConexaoServicoChat("Falha enviando mensagem");
