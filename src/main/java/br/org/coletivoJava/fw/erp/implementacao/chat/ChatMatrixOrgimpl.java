@@ -1311,6 +1311,24 @@ public class ChatMatrixOrgimpl
     }
 
     @Override
+    public String salaEnviarReacao(ComoChatSalaBean pSala, ComoUsuarioChat pUsuario, String pCodigoTransacao,
+            String pCodigoEventoReagido, String pEmoji) throws ErroConexaoServicoChat {
+        if (pSala == null || pSala.getCodigoChat() == null
+                || UtilCRCStringValidador.isNuloOuEmbranco(pCodigoEventoReagido) || UtilCRCStringValidador.isNuloOuEmbranco(pEmoji)) {
+            logToken(FabMensagens.ALERTA, "Reação ignorada: sala, evento reagido ou emoji não informado. transacao=" + pCodigoTransacao);
+            return null;
+        }
+        // Mesma ordem de parâmetros da mídia: transação e dois valores do corpo.
+        ItfRespostaWebServiceSimples resp = publicarEventoMidia(FabApiRestIntMatrixChatSalas.SALA_ENVIAR_REACAO,
+                pSala, pUsuario, pCodigoTransacao, pCodigoEventoReagido, pEmoji);
+        if (resp == null || !resp.isSucesso()) {
+            throw new ErroConexaoServicoChat("Falha enviando reação na sala " + pSala.getApelido() + ": "
+                    + (resp == null ? "sem resposta" : resp.getCodigoResposta() + " " + resp.getRespostaTexto()));
+        }
+        return resp.getRespostaComoObjetoJson().getString("event_id");
+    }
+
+    @Override
     public String salaEnviarImagem(ComoChatSalaBean pSala, ComoUsuarioChat pUsuario, String pCodigoMensagem, String pNomeArquivo, InputStream pInput) throws ErroConexaoServicoChat {
         if (pInput == null) {
             throw new ErroConexaoServicoChat("Falha registrando imagem, stream de imagem nulo enviado");
