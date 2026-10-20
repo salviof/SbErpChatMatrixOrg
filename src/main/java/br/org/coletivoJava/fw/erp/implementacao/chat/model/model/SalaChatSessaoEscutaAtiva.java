@@ -20,6 +20,7 @@ public class SalaChatSessaoEscutaAtiva implements ItfSalaChatSessaoEescutaAtiva 
     public SalaChatSessaoEscutaAtiva(final ComoChatSalaBean pSala, final ItfListenerEventoMatrix pEscuta) {
         sala = pSala;
         escuta = pEscuta;
+        pEscuta.setSalaAtualizada(pSala);
     }
 
     @Override

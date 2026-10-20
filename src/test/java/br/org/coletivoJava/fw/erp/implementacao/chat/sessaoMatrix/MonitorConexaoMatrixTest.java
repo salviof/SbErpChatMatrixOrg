@@ -39,7 +39,7 @@ public class MonitorConexaoMatrixTest {
         ComoChatSalaBean sala;
         try {
             sala = chat.getSalaByNome("Casanova digital");
-            SalaChatSessaoEscutaAtiva salaEscuta = new SalaChatSessaoEscutaAtiva(sala, new ListenerDaSalaExemplo(sala));
+            SalaChatSessaoEscutaAtiva salaEscuta = new SalaChatSessaoEscutaAtiva(sala, new ListenerDaSalaExemplo(sala.getCodigoChat()));
             chat.salaRemoverMembro(sala, "@camila_bissiguini020:casanovadigital.com.br");
             chat.salaAdicionarMembro(sala, chat.getUsuarioAdmin().getCodigoUsuario());
             monitor.adicionarLister(salaEscuta);

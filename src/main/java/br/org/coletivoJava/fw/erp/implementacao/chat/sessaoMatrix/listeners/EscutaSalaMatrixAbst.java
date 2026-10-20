@@ -13,10 +13,10 @@ import static br.org.coletivoJava.fw.api.erp.chat.model.FabTipoPacoteDeAcaoMatri
 import com.super_bits.modulosSB.SBCore.ConfigGeral.SBCore;
 import com.super_bits.modulosSB.SBCore.UtilGeral.UtilCRCDataHora;
 import br.org.coletivoJava.fw.api.erp.chat.ErroMtxParalizacaoDeProcessamento;
+import br.org.coletivoJava.fw.api.erp.chat.model.ComoUsuarioChat;
 import br.org.coletivoJava.fw.api.erp.chat.model.FabTipoPacoteDeAcaoMatrix;
 import br.org.coletivoJava.fw.api.erp.chat.model.ItfEventoMatix;
 import java.util.Date;
-import org.coletivojava.fw.api.tratamentoErros.FabErro;
 
 /**
  *
@@ -30,22 +30,37 @@ public abstract class EscutaSalaMatrixAbst implements ItfListenerEventoMatrix {
 
     private final Date datainicial;
 
-    protected ComoChatSalaBean setSalaAtualizada(ComoChatSalaBean pDadosSalaAtualizados) {
-        if (!pDadosSalaAtualizados.getCodigoChat().equals(sala.getCodigoChat())) {
+    private ComoUsuarioChat usuarioAtendimento;
+
+    private final String codigoSala;
+
+    public EscutaSalaMatrixAbst(String pCodigoSala) {
+        datainicial = new Date();
+        dataExpira = UtilCRCDataHora.incrementaHoras(datainicial, 24);
+        codigoSala = pCodigoSala;
+
+    }
+
+    public String getCodigoSala() {
+        return codigoSala;
+    }
+
+    /**
+     *
+     * @param pDadosSalaAtualizados
+     */
+    public void setSalaAtualizada(ComoChatSalaBean pDadosSalaAtualizados) {
+        if (!pDadosSalaAtualizados.getCodigoChat().equals(codigoSala)) {
             throw new UnsupportedOperationException("a Sala não pde ser alterada, apenas atualizada");
         }
         sala = pDadosSalaAtualizados;
-        return sala;
-    }
-
-    public EscutaSalaMatrixAbst(ComoChatSalaBean pSala) {
-        sala = pSala;
-        datainicial = new Date();
-        dataExpira = UtilCRCDataHora.incrementaHoras(datainicial, 24);
 
     }
 
     public ComoChatSalaBean getSala() {
+        if (sala == null) {
+            sala = atualizarDtoSala();
+        }
         return sala;
     }
 
@@ -156,8 +171,13 @@ public abstract class EscutaSalaMatrixAbst implements ItfListenerEventoMatrix {
     }
 
     @Override
+    public boolean isEventoAtivaMonitoramento(String pCodigoSala, ItfEventoMatix pEvento) {
+        return true;
+    }
+
+    @Override
     public String toString() {
-        return "listener de:" + sala.getCodigoChat();
+        return "listener de:" + codigoSala;
     }
 
 }

@@ -14,8 +14,8 @@ import br.org.coletivoJava.fw.erp.implementacao.chat.sessaoMatrix.listeners.Escu
  */
 public class ListenerDaSalaExemplo extends EscutaSalaMatrixAbst {
 
-    public ListenerDaSalaExemplo(ComoChatSalaBean pSala) {
-        super(pSala);
+    public ListenerDaSalaExemplo(String pCodigoSala) {
+        super(pCodigoSala);
 
     }
 

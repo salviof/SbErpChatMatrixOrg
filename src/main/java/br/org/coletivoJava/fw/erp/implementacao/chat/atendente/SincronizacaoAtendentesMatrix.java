@@ -14,8 +14,10 @@ import java.net.URL;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Map;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -23,7 +25,10 @@ import org.json.JSONObject;
  * /sync próprio do usuário admin para a escuta de atendentes.
  *
  * Independente de SincronizacaoAbstrata (integração com o Whatsapp): não abre
- * sessões de sala, não processa comandos e não persiste o since. O primeiro
+ * sessões de sala, não processa comandos e não persiste o since. Não notifica
+ * mensagens de contato (feito pelo listener da sala via
+ * RepositorioJanelasChatAtendimento.mensagemRecebida); apenas mantém os membros
+ * das salas e retira notificações respondidas ou lidas. O primeiro
  * /sync só carrega o estado das salas (membros, nome e alias), sem notificar,
  * então um restart não gera notificações de mensagens antigas.
  *
@@ -47,7 +52,7 @@ class SincronizacaoAtendentesMatrix extends Thread {
     private final String host;
     private volatile boolean ativo = true;
     private String since;
-    private String token;
+    private volatile String token;
     private int falhasConsecutivas;
 
     SincronizacaoAtendentesMatrix() {
@@ -90,12 +95,12 @@ class SincronizacaoAtendentesMatrix extends Thread {
 
     @Override
     public void run() {
-        CentralAtendentesMatrix.log(FabMensagens.AVISO, "Sincronização dos atendentes iniciada em " + host);
+        RepositorioJanelasChatAtendimento.log(FabMensagens.AVISO, "Sincronização dos atendentes iniciada em " + host);
         while (ativo) {
             try {
                 if (token == null) {
                     token = obterToken(false);
-                    CentralAtendentesMatrix.setCodigoAdmin(ChatMatrixOrgimpl.getCodigoUsuarioAdmin());
+                    RepositorioJanelasChatAtendimento.setCodigoAdmin(ChatMatrixOrgimpl.getCodigoUsuarioAdmin());
                 }
                 boolean cargaInicial = since == null;
                 StringBuilder url = new StringBuilder(host).append("/_matrix/client/v3/sync?filter=")
@@ -109,7 +114,7 @@ class SincronizacaoAtendentesMatrix extends Thread {
                 String corpo = resposta[1];
 
                 if (codigoHttp == 401 || corpo.contains("M_UNKNOWN_TOKEN")) {
-                    CentralAtendentesMatrix.log(FabMensagens.ALERTA, "Token do admin recusado, gerando novo token");
+                    RepositorioJanelasChatAtendimento.log(FabMensagens.ALERTA, "Token do admin recusado, gerando novo token");
                     token = obterToken(true);
                     continue;
                 }
@@ -121,11 +126,11 @@ class SincronizacaoAtendentesMatrix extends Thread {
                 processar(json, cargaInicial);
                 since = json.getString("next_batch");
                 if (cargaInicial) {
-                    CentralAtendentesMatrix.log(FabMensagens.AVISO, "Carga inicial concluída, salas com atendentes="
-                            + CentralAtendentesMatrix.getTotalSalasMonitoradas());
+                    RepositorioJanelasChatAtendimento.log(FabMensagens.AVISO, "Carga inicial concluída, salas com atendentes="
+                            + RepositorioJanelasChatAtendimento.getTotalSalasMonitoradas());
                 }
                 falhasConsecutivas = 0;
-                CentralAtendentesMatrix.limparEscutasInativas();
+                RepositorioJanelasChatAtendimento.limparEscutasInativas();
             } catch (InterruptedException e) {
                 break;
             } catch (Throwable t) {
@@ -134,7 +139,7 @@ class SincronizacaoAtendentesMatrix extends Thread {
                 }
                 falhasConsecutivas++;
                 long espera = Math.min(ESPERA_MAXIMA_APOS_FALHA, 2000L << Math.min(falhasConsecutivas, 5));
-                CentralAtendentesMatrix.log(FabMensagens.ERRO, "Falha na sincronização dos atendentes ("
+                RepositorioJanelasChatAtendimento.log(FabMensagens.ERRO, "Falha na sincronização dos atendentes ("
                         + falhasConsecutivas + "x), nova tentativa em " + espera + "ms: "
                         + t.getClass().getName() + ": " + t.getMessage());
                 try {
@@ -144,7 +149,7 @@ class SincronizacaoAtendentesMatrix extends Thread {
                 }
             }
         }
-        CentralAtendentesMatrix.log(FabMensagens.AVISO, "Sincronização dos atendentes encerrada");
+        RepositorioJanelasChatAtendimento.log(FabMensagens.AVISO, "Sincronização dos atendentes encerrada");
     }
 
     private String obterToken(boolean pForcarNovo) {
@@ -189,6 +194,38 @@ class SincronizacaoAtendentesMatrix extends Thread {
         }
     }
 
+    /**
+     * @return membros da sala (código -> displayname), ou null em caso de falha
+     */
+    Map<String, String> carregarMembros(String pSala) {
+        try {
+            if (token == null) {
+                token = obterToken(false);
+                RepositorioJanelasChatAtendimento.setCodigoAdmin(ChatMatrixOrgimpl.getCodigoUsuarioAdmin());
+            }
+            String[] resposta = get(host + "/_matrix/client/v3/rooms/" + URLEncoder.encode(pSala, "UTF-8")
+                    + "/joined_members", TIMEOUT_CONEXAO);
+            if (!"200".equals(resposta[0])) {
+                throw new IOException("Matrix respondeu http=" + resposta[0] + " " + resumo(resposta[1]));
+            }
+            JSONObject membros = new JSONObject(resposta[1]).optJSONObject("joined");
+            Map<String, String> resultado = new HashMap<>();
+            if (membros != null) {
+                Iterator<String> codigos = membros.keys();
+                while (codigos.hasNext()) {
+                    String codigo = codigos.next();
+                    JSONObject membro = membros.optJSONObject(codigo);
+                    resultado.put(codigo, membro == null ? null : membro.optString("display_name", null));
+                }
+            }
+            return resultado;
+        } catch (Throwable t) {
+            RepositorioJanelasChatAtendimento.log(FabMensagens.AVISO, "Falha carregando os membros da sala " + pSala
+                    + ": " + t.getClass().getName() + ": " + t.getMessage());
+            return null;
+        }
+    }
+
     private void processar(JSONObject pJson, boolean pCargaInicial) {
         JSONObject salas = pJson.optJSONObject("rooms");
         if (salas == null) {
@@ -223,7 +260,7 @@ class SincronizacaoAtendentesMatrix extends Thread {
         if (salasDeixadas != null) {
             Iterator<String> codigos = salasDeixadas.keys();
             while (codigos.hasNext()) {
-                CentralAtendentesMatrix.removerSala(codigos.next());
+                RepositorioJanelasChatAtendimento.salaDeixouDeSerMonitorada(codigos.next());
             }
         }
     }
@@ -250,14 +287,14 @@ class SincronizacaoAtendentesMatrix extends Thread {
         }
         switch (pEvento.optString("type")) {
             case "m.room.member":
-                CentralAtendentesMatrix.atualizarMembro(pSala, pEvento.optString("state_key", null),
+                RepositorioJanelasChatAtendimento.atualizarMembro(pSala, pEvento.optString("state_key", null),
                         conteudo.optString("membership", null), conteudo.optString("displayname", null));
                 break;
             case "m.room.name":
-                CentralAtendentesMatrix.atualizarNomeSala(pSala, conteudo.optString("name", null));
+                RepositorioJanelasChatAtendimento.atualizarNomeSala(pSala, conteudo.optString("name", null));
                 break;
             case "m.room.canonical_alias":
-                CentralAtendentesMatrix.atualizarAliasSala(pSala, conteudo.optString("alias", null));
+                RepositorioJanelasChatAtendimento.atualizarAliasSala(pSala, conteudo.optString("alias", null));
                 break;
             default:
                 break;
@@ -272,11 +309,13 @@ class SincronizacaoAtendentesMatrix extends Thread {
                 if (conteudo == null || isEdicao(conteudo)) {
                     return;
                 }
-                CentralAtendentesMatrix.mensagemRecebida(pSala, remetente, pEvento.optString("event_id", null),
-                        extrairTexto(conteudo), pEvento.optLong("origin_server_ts", System.currentTimeMillis()));
+                // mensagens de contato são notificadas pelo listener da sala
+                if (remetente != null && !remetente.contains(".ct:")) {
+                    RepositorioJanelasChatAtendimento.reacaoRecebida(pSala, remetente);
+                }
                 break;
             case "m.reaction":
-                CentralAtendentesMatrix.reacaoRecebida(pSala, remetente);
+                RepositorioJanelasChatAtendimento.reacaoRecebida(pSala, remetente);
                 break;
             default:
                 break;
@@ -301,7 +340,7 @@ class SincronizacaoAtendentesMatrix extends Thread {
             while (usuarios.hasNext()) {
                 String usuario = usuarios.next();
                 JSONObject leitura = leituras.optJSONObject(usuario);
-                CentralAtendentesMatrix.leituraRecebida(pSala, usuario, leitura == null ? 0 : leitura.optLong("ts", 0));
+                RepositorioJanelasChatAtendimento.leituraRecebida(pSala, usuario, leitura == null ? 0 : leitura.optLong("ts", 0));
             }
         }
     }

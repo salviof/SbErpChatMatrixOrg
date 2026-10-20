@@ -21,6 +21,7 @@ public class AtualizacaoSalaAtendente {
     private final String textoUltimaMensagem;
     private final String eventId;
     private final long dataHora;
+    private final int quantidadeMensagens;
 
     /**
      * O e-mail exige uma consulta ao Matrix, por isso só é buscado quando
@@ -28,11 +29,20 @@ public class AtualizacaoSalaAtendente {
      */
     private volatile String emailRemetente;
     private volatile boolean emailRemetenteResolvido;
+    private volatile String telefoneRemetente;
+    private volatile boolean telefoneRemetenteResolvido;
 
-    AtualizacaoSalaAtendente(FabTipoAtualizacaoSalaAtendente pTipo, String pCodigoAtendente,
-            String pCodigoSala, String pAliasSala, String pNomeSala,
-            String pCodigoRemetente, String pNomeRemetente,
-            String pTextoUltimaMensagem, String pEventId, long pDataHora) {
+    public AtualizacaoSalaAtendente(FabTipoAtualizacaoSalaAtendente pTipo,
+            String pCodigoAtendente,
+            String pCodigoSala,
+            String pAliasSala,
+            String pNomeSala,
+            String pCodigoRemetente,
+            String pNomeRemetente,
+            String pTextoUltimaMensagem,
+            String pEventId,
+            long pDataHora,
+            int pQuantidadeMensagens) {
         tipo = pTipo;
         codigoAtendente = pCodigoAtendente;
         codigoSala = pCodigoSala;
@@ -43,13 +53,17 @@ public class AtualizacaoSalaAtendente {
         textoUltimaMensagem = pTextoUltimaMensagem;
         eventId = pEventId;
         dataHora = pDataHora;
+        quantidadeMensagens = pQuantidadeMensagens;
     }
 
     AtualizacaoSalaAtendente comTipo(FabTipoAtualizacaoSalaAtendente pTipo) {
         AtualizacaoSalaAtendente copia = new AtualizacaoSalaAtendente(pTipo, codigoAtendente, codigoSala,
-                aliasSala, nomeSala, codigoRemetente, nomeRemetente, textoUltimaMensagem, eventId, dataHora);
+                aliasSala, nomeSala, codigoRemetente, nomeRemetente, textoUltimaMensagem, eventId, dataHora,
+                quantidadeMensagens);
         copia.emailRemetente = emailRemetente;
         copia.emailRemetenteResolvido = emailRemetenteResolvido;
+        copia.telefoneRemetente = telefoneRemetente;
+        copia.telefoneRemetenteResolvido = telefoneRemetenteResolvido;
         return copia;
     }
 
@@ -100,15 +114,28 @@ public class AtualizacaoSalaAtendente {
     }
 
     /**
-     * Opcional: pode retornar null quando o remetente não tem e-mail no
-     * Matrix. A primeira chamada pode consultar o Matrix.
+     * Opcional: pode retornar null quando o remetente não tem e-mail no Matrix.
+     * A primeira chamada pode consultar o Matrix.
      */
     public String getEmailRemetente() {
         if (!emailRemetenteResolvido) {
-            emailRemetente = CentralAtendentesMatrix.getEmailUsuario(codigoRemetente);
+            emailRemetente = RepositorioJanelasChatAtendimento.getEmailUsuario(codigoRemetente);
             emailRemetenteResolvido = true;
         }
         return emailRemetente;
+    }
+
+    /**
+     * Opcional: pode retornar null quando o remetente não tem telefone no
+     * Matrix. Contatos do Whatsapp têm telefone e normalmente não têm e-mail. A
+     * primeira chamada pode consultar o Matrix.
+     */
+    public String getTelefoneRemetente() {
+        if (!telefoneRemetenteResolvido) {
+            telefoneRemetente = RepositorioJanelasChatAtendimento.getTelefoneUsuario(codigoRemetente);
+            telefoneRemetenteResolvido = true;
+        }
+        return telefoneRemetente;
     }
 
     public String getTextoUltimaMensagem() {
@@ -127,8 +154,17 @@ public class AtualizacaoSalaAtendente {
     }
 
     /**
+     * @return mensagens do contato na sala desde que a notificação foi criada,
+     * incluindo a que a criou
+     */
+    public int getQuantidadeMensagens() {
+        return quantidadeMensagens;
+    }
+
+    /**
      * @param pUrlBaseElement ex: https://element.dominio.com.br
-     * @return ex: https://element.dominio.com.br/#/room/#chamadocliente169_ct:dominio.com.br
+     * @return ex:
+     * https://element.dominio.com.br/#/room/#chamadocliente169_ct:dominio.com.br
      */
     public String getLinkElement(String pUrlBaseElement) {
         String base = pUrlBaseElement == null ? "" : pUrlBaseElement.trim();

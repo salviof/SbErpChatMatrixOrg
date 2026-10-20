@@ -16,7 +16,9 @@ import br.org.coletivoJava.fw.erp.implementacao.chat.model.model.SalaChatSessaoE
 import br.org.coletivoJava.fw.erp.implementacao.chat.model.model.UsuarioChatMatrixOrg;
 import br.org.coletivoJava.fw.api.erp.chat.model.ItfListenerEventoMatrix;
 import br.org.coletivoJava.fw.api.erp.chat.model.ComandoDeAtendimento;
+import br.org.coletivoJava.fw.api.erp.chat.model.ComoGestorUrlClienteChat;
 import br.org.coletivoJava.fw.api.erp.chat.model.ErroComandoAtendimentoInvalido;
+import br.org.coletivoJava.fw.api.erp.chat.model.ItfEventoMatix;
 import br.org.coletivoJava.fw.api.erp.chat.model.ItfListenerEventoComandoAtendimento;
 import br.org.coletivoJava.integracoes.matrixChat.FabApiRestIntMatrixChatSalas;
 import br.org.coletivoJava.integracoes.matrixChat.FabApiRestIntMatrixChatUsuarios;
@@ -95,6 +97,8 @@ public class ChatMatrixOrgimpl
     private static final String TAG_LOG_TOKEN = "[MTX-TOKEN]";
     private static final String TAG_LOG_USUARIO = "[MTX-USUARIO]";
 
+    private ComoGestorUrlClienteChat gestaoUrl;
+
     /**
      * Usuários cuja atualização já falhou nesta execução. Evita repetir o mesmo
      * PUT a cada mensagem do contato quando o Synapse recusa a alteração - o
@@ -149,6 +153,33 @@ public class ChatMatrixOrgimpl
         } catch (Throwable t) {
             System.out.println(TAG_LOG_TOKEN + " " + pTipo + " " + pMensagem);
         }
+    }
+
+    @Override
+    public void registrarClasseConfigUrlCliente(Class<? extends ComoGestorUrlClienteChat> pClasseEscuta) throws ErroConexaoServicoChat {
+        try {
+            gestaoUrl = pClasseEscuta.newInstance();
+        } catch (InstantiationException | IllegalAccessException ex) {
+            Logger.getLogger(ChatMatrixOrgimpl.class.getName()).log(Level.SEVERE, null, ex);
+        }
+    }
+
+    @Override
+    public ComoGestorUrlClienteChat getServicoUrlCliente() {
+        if (gestaoUrl == null) {
+            throw new UnsupportedOperationException("registre a classe responsavel por definir a url do char via registrarClasseConfigUrlCliente(Class)");
+        }
+        return gestaoUrl;
+    }
+
+    public void registrarClasseDeEscutaSalas(Class<? extends ItfListenerEventoMatrix> pClasseEscuta) throws ErroConexaoServicoChat {
+        if (classeEscutaSalas != null) {
+            if (!classeEscutaSalas.equals(pClasseEscuta)) {
+                throw new UnsupportedOperationException("A classe de escuta já foi registrada");
+            }
+        }
+        classeEscutaSalas = pClasseEscuta;
+        iniciarConexaoDeEscuta();
     }
 
     @Override
@@ -1074,11 +1105,6 @@ public class ChatMatrixOrgimpl
         return false;
     }
 
-    public void registrarClasseDeEscutaSalas(Class<? extends ItfListenerEventoMatrix> pClasseEscuta) throws ErroConexaoServicoChat {
-        classeEscutaSalas = pClasseEscuta;
-        iniciarConexaoDeEscuta();
-    }
-
     public void registrarClasseEscutaNotificacoes(Class<? extends ItfListenerEventoComandoAtendimento> pClasseEscuta) throws ErroConexaoServicoChat {
         classeEscutaNotificacao = pClasseEscuta;
         if (pClasseEscuta == null) {
@@ -1119,25 +1145,45 @@ public class ChatMatrixOrgimpl
     }
     private ItfListenerEventoMatrix verificadorAutoMonitoramento;
 
-    public synchronized boolean isSalaMonitoramentoAutomatica(String pNomeSala) {
+    private ItfListenerEventoMatrix getVerificadorMonitoramentoAutomatic() {
         if (verificadorAutoMonitoramento == null) {
             if (classeEscutaSalas != null) {
                 try {
-                    Constructor construtor = classeEscutaSalas.getConstructor(ComoChatSalaBean.class);
-                    verificadorAutoMonitoramento = (ItfListenerEventoMatrix) construtor.newInstance((ComoChatSalaBean) null);
-
+                    Constructor construtor = classeEscutaSalas.getConstructor(String.class);
+                    verificadorAutoMonitoramento = (ItfListenerEventoMatrix) construtor.newInstance((String) null);
+                    return verificadorAutoMonitoramento;
                 } catch (NoSuchMethodException | SecurityException | InstantiationException | IllegalAccessException | IllegalArgumentException | InvocationTargetException ex) {
-                    return false;
+                    return null;
                 }
             }
+        } else {
+            return verificadorAutoMonitoramento;
+        }
+        return null;
+    }
+
+    public synchronized boolean isSalaMonitoramentoAutomatica(String pNomeSala) {
+        return getVerificadorMonitoramentoAutomatic().isSalaComAutoMonitoramento(pNomeSala);
+    }
+
+    public synchronized boolean isSalaMonitoramentoAutomatica(String pCodigoSala, String pNomeSala, ItfEventoMatix pEvento) {
+        if (mapasalaSessaoAtiva.containsKey(pCodigoSala)) {
+            return true;
+        }
+        if (getVerificadorMonitoramentoAutomatic() == null) {
+            return false;
         }
         try {
-            return verificadorAutoMonitoramento.isSalaComAutoMonitoramento(pNomeSala);
+
+            if (getVerificadorMonitoramentoAutomatic().isSalaComAutoMonitoramento(pNomeSala)) {
+                return verificadorAutoMonitoramento.isEventoAtivaMonitoramento(pCodigoSala, pEvento);
+            }
+
         } catch (Throwable t) {
             SBCore.RelatarErroAoUsuario(FabErro.SOLICITAR_REPARO, "falha verificando monitoramento automatico para " + pNomeSala, t);
             return false;
         }
-
+        return false;
     }
 
     public synchronized boolean isTemSalaSessaoAtiva(String pCodigo) {
@@ -1163,9 +1209,9 @@ public class ChatMatrixOrgimpl
 
         try {
 
-            Constructor construtor = classeEscutaSalas.getConstructor(ComoChatSalaBean.class);
+            Constructor construtor = classeEscutaSalas.getConstructor(String.class);
 
-            SalaChatSessaoEscutaAtiva novaSala = new SalaChatSessaoEscutaAtiva(pSala, (ItfListenerEventoMatrix) construtor.newInstance(pSala));
+            SalaChatSessaoEscutaAtiva novaSala = new SalaChatSessaoEscutaAtiva(pSala, (ItfListenerEventoMatrix) construtor.newInstance(pSala.getCodigoChat()));
             System.out.println("Novo Listener adicionado para sala " + novaSala.getSala().getCodigoChat());
             monitor.adicionarLister(novaSala);
             mapasalaSessaoAtiva.put(pSala.getCodigoChat(), novaSala);
@@ -1256,9 +1302,10 @@ public class ChatMatrixOrgimpl
     }
 
     /**
-     * Define quem publica a mídia na sala: o próprio usuário (ex.: o contato que
-     * mandou o arquivo pelo WhatsApp) ou, se não houver token para ele, o usuário
-     * do sistema - melhor sair como @auxiliadora do que perder o arquivo.
+     * Define quem publica a mídia na sala: o próprio usuário (ex.: o contato
+     * que mandou o arquivo pelo WhatsApp) ou, se não houver token para ele, o
+     * usuário do sistema - melhor sair como @auxiliadora do que perder o
+     * arquivo.
      *
      * @return o usuário que publica, ou null para publicar como sistema
      */

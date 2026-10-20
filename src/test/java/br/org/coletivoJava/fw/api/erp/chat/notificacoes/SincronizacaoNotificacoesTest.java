@@ -14,6 +14,7 @@ import org.coletivojava.fw.api.tratamentoErros.FabErro;
 import org.junit.BeforeClass;
 import org.junit.Test;
 import testesFW.ConfigCoreJunitPadraoDevAcaoPermissao;
+import testesFW.ConfigCoreJunitPadraoDevAcoes;
 
 /**
  *
@@ -36,7 +37,7 @@ public class SincronizacaoNotificacoesTest {
     @Test
     public void testAddRoomEventListener() {
         try {
-            SBCore.configurar(new ConfigCoreJunitPadraoDevAcaoPermissao(), SBCore.ESTADO_APP.DESENVOLVIMENTO);
+            SBCore.configurar(new ConfigCoreJunitPadraoDevAcoes(), SBCore.ESTADO_APP.DESENVOLVIMENTO);
             erpChatService.registrarClasseEscutaNotificacoes(ListenerNotificacaoTestes.class);
         } catch (ErroConexaoServicoChat ex) {
             SBCore.RelatarErro(FabErro.SOLICITAR_REPARO, "Falha registrando listener", ex);

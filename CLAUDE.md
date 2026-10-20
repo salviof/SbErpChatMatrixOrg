@@ -32,7 +32,7 @@ Java 8, Maven, jar. Comunicação e comentários em português.
     pendências por atendente (1 notificação por sala), thread única de despacho.
   - `SincronizacaoAtendentesMatrix`: /sync próprio do admin, filtro enxuto, since só em memória;
     a carga inicial só monta membros/nome/alias da sala, sem notificar.
-  - Regras: mensagem de contato → NOVA_INTERACAO (ignora > 6h); mensagem/reação de atendente → RESPONDIDA
+  - Regras: mensagem de contato → NOVA_INTERACAO, ou NOVA_MENSAGEM se já pendente (ignora > 6h); mensagem/reação de atendente → RESPONDIDA
     para todos da sala; recibo `m.read` → LIDA só para quem leu; admin e edições ignorados.
   - `AtualizacaoSalaAtendente.getLinkElement(urlBase)` → `{url}/#/room/{alias ou código}`.
 - `json_bind_matrix_org/`: DTOs + desserializadores Jackson (`JsonBind*`).

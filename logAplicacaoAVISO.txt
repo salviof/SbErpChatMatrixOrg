@@ -1,0 +1,1 @@
+{"dataHora":"30/09/26","tipo":"AVISO","descricao":"[MTX-SYNC] CICLO=SINCE_AVANCADO de=s115962_10792785_486_19689_1... para=s115963_10792809_486_19689_1... eventosNoBatch=1 duracaoRequisicao=612ms duracaoCiclo=9891ms totalDeEventosDesdeOInicio=1"}

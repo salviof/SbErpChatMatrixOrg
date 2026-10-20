@@ -359,8 +359,8 @@ public abstract class SincronizacaoAbstrata {
                                 if (descartados > 0) {
                                     log(FabMensagens.ALERTA, "Primeiro batch limitado ("
                                             + (CarameloCode.isEmModoProducao()
-                                                    ? "produção iniciada sem since salvo"
-                                                    : "execução fora de produção") + "):"
+                                            ? "produção iniciada sem since salvo"
+                                            : "execução fora de produção") + "):"
                                             + " recebidos eventos=" + eventosRecebidos
                                             + " comandos=" + comandosRecebidos + ","
                                             + " processando " + criterio
@@ -470,14 +470,15 @@ public abstract class SincronizacaoAbstrata {
                                             salaNaoMonitorada.add(evento.getRoom_id());
                                             continue;
                                         }
-                                        if (servicoMatrix.isSalaMonitoramentoAutomatica(sala.getApelido())) {
-                                            SalaChatSessaoEscutaAtiva escuta = servicoMatrix.salaAbrirSessao(sala);
-                                            addRoomEventListener(escuta.getEscuta());
+                                        if (servicoMatrix.isSalaMonitoramentoAutomatica(sala.getCodigoChat(), sala.getApelido(), evento)) {
+
+                                            SalaChatSessaoEscutaAtiva escutaDeSala = servicoMatrix.salaAbrirSessao(sala);
+                                            addRoomEventListener(escutaDeSala.getEscuta());
                                             log(FabMensagens.AVISO, "Listener aberto sob demanda para a sala "
                                                     + sala.getApelido() + " (" + evento.getRoom_id() + ")");
                                             try {
-                                                if (escuta.getEscuta().isElegivel(evento)) {
-                                                    escuta.getEscuta().processarEvento(evento);
+                                                if (escutaDeSala.getEscuta().isElegivel(evento)) {
+                                                    escutaDeSala.getEscuta().processarEvento(evento);
                                                     log(FabMensagens.AVISO, "Evento id=" + evento.getEvent_id()
                                                             + " tipo=" + evento.getType()
                                                             + " processado por listener novo em "
@@ -505,10 +506,13 @@ public abstract class SincronizacaoAbstrata {
                                                 continue;
                                             }
                                         } else {
-                                            log(FabMensagens.ALERTA, "Sala " + evento.getRoom_id()
-                                                    + " (" + sala.getApelido() + ") marcada como NÃO monitorada."
-                                                    + " Todos os eventos dela serão ignorados até o serviço reiniciar.");
-                                            salaNaoMonitorada.add(evento.getRoom_id());
+                                            if (!servicoMatrix.isSalaMonitoramentoAutomatica(sala.getApelido())) {
+                                                log(FabMensagens.ALERTA, "Sala " + evento.getRoom_id()
+                                                        + " (" + sala.getApelido() + ") marcada como NÃO monitorada."
+                                                        + " Todos os eventos dela serão ignorados até o serviço reiniciar.");
+                                                salaNaoMonitorada.add(evento.getRoom_id());
+                                            }
+
                                             //servicoMatrix.salaEnviarMesagem(sala, "Sala não monitorada, essa mensagem não foi processada");
                                         }
                                     } catch (ErroConexaoServicoChat ex) {

@@ -1,6 +1,8 @@
 package br.org.coletivoJava.fw.erp.implementacao.chat.atendente;
 
 import br.org.coletivoJava.fw.api.erp.chat.ERPChat;
+import br.org.coletivoJava.fw.api.erp.chat.ErroConexaoServicoChat;
+import br.org.coletivoJava.fw.api.erp.chat.model.ComoChatSalaBean;
 import br.org.coletivoJava.fw.api.erp.chat.model.ComoUsuarioChat;
 import br.org.coletivoJava.fw.erp.implementacao.chat.ChatMatrixOrgimpl;
 import com.super_bits.modulosSB.SBCore.ConfigGeral.CarameloCode;
@@ -16,6 +18,8 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 
 /**
  * Estado compartilhado das escutas de atendentes, um por JVM.
@@ -27,7 +31,8 @@ import java.util.concurrent.Executors;
  * Regras:
  * <ul>
  * <li>Mensagem de contato: NOVA_INTERACAO para cada atendente da sala com
- * sessão aberta que ainda não tenha notificação pendente na sala.</li>
+ * sessão aberta que ainda não tenha notificação pendente na sala, e
+ * NOVA_MENSAGEM para quem já tem.</li>
  * <li>Mensagem ou reação de atendente: RESPONDIDA para todos os atendentes da
  * sala com notificação pendente.</li>
  * <li>Mensagem de contato com mais de 6 horas não notifica.</li>
@@ -35,9 +40,14 @@ import java.util.concurrent.Executors;
  * <li>Mensagens do admin são ignoradas.</li>
  * </ul>
  *
+ * As mensagens de contato chegam apenas pelo listener da sala
+ * ({@link #mensagemRecebida}), que decide quais salas são monitoradas. A
+ * {@link SincronizacaoAtendentesMatrix} mantém os membros, nomes e aliases das
+ * salas e retira as notificações respondidas ou lidas.
+ *
  * @author salvio
  */
-public final class CentralAtendentesMatrix {
+public final class RepositorioJanelasChatAtendimento {
 
     private static final String TAG_LOG = "[MTX-ATENDENTE]";
 
@@ -56,6 +66,11 @@ public final class CentralAtendentesMatrix {
     private static final Map<String, String> NOME_SALA = new HashMap<>();
     private static final Map<String, String> ALIAS_SALA = new HashMap<>();
     /**
+     * sala -> última consulta de membros feita pelo listener da sala
+     */
+    private static final Map<String, Long> ULTIMA_CARGA_MEMBROS = new HashMap<>();
+    private static final long INTERVALO_MINIMO_CARGA_MEMBROS = 60 * 1000L;
+    /**
      * usuário -> displayname, de contatos e atendentes
      */
     private static final Map<String, String> NOME_USUARIO = new HashMap<>();
@@ -69,15 +84,15 @@ public final class CentralAtendentesMatrix {
     private static final Map<String, Map<String, AtualizacaoSalaAtendente>> PENDENTES = new HashMap<>();
 
     /**
-     * usuário -> e-mail; "" quando o usuário não tem e-mail
+     * usuário -> {e-mail, telefone}, com null no que o usuário não tiver
      */
-    private static final Map<String, String> EMAIL_USUARIO = new ConcurrentHashMap<>();
+    private static final Map<String, String[]> CONTATO_USUARIO = new ConcurrentHashMap<>();
 
     private static ExecutorService despacho;
     private static SincronizacaoAtendentesMatrix sincronizacao;
     private static volatile String codigoAdmin;
 
-    private CentralAtendentesMatrix() {
+    private RepositorioJanelasChatAtendimento() {
     }
 
     static void log(FabMensagens pTipo, String pMensagem) {
@@ -88,7 +103,7 @@ public final class CentralAtendentesMatrix {
         }
     }
 
-    static ChatMatrixOrgimpl getServico() {
+    public static ChatMatrixOrgimpl getServico() {
         return (ChatMatrixOrgimpl) ERPChat.MATRIX_ORG.getImplementacaoDoContexto();
     }
 
@@ -106,30 +121,49 @@ public final class CentralAtendentesMatrix {
         }
     }
 
-    static String getEmailUsuario(String pCodigoUsuario) {
+    /**
+     * @return {e-mail, telefone} do usuário, com null no que ele não tiver, ou
+     * null quando não foi possível consultar o Matrix
+     */
+    private static String[] getContatoUsuario(String pCodigoUsuario) {
         if (pCodigoUsuario == null) {
             return null;
         }
-        String email = EMAIL_USUARIO.get(pCodigoUsuario);
-        if (email == null) {
+        String[] contato = CONTATO_USUARIO.get(pCodigoUsuario);
+        if (contato == null) {
             try {
                 ComoUsuarioChat usuario = getServico().getUsuarioByCodigo(pCodigoUsuario);
                 if (usuario == null) {
                     // sem chave válida ou usuário inexistente: tenta novamente na próxima
                     return null;
                 }
-                email = usuario.getEmailPrincipal();
+                String email = usuario.getEmailPrincipal();
                 if (email == null || email.trim().isEmpty()) {
                     email = usuario.getEmail();
                 }
-                email = email == null ? "" : email.trim();
-                EMAIL_USUARIO.put(pCodigoUsuario, email);
+                String telefone = usuario.getTelefone();
+                contato = new String[]{vazioComoNulo(email), vazioComoNulo(telefone)};
+                CONTATO_USUARIO.put(pCodigoUsuario, contato);
             } catch (Throwable t) {
-                log(FabMensagens.AVISO, "Falha obtendo o e-mail de " + pCodigoUsuario + ": " + t.getMessage());
+                log(FabMensagens.AVISO, "Falha obtendo o e-mail e o telefone de " + pCodigoUsuario + ": " + t.getMessage());
                 return null;
             }
         }
-        return email.isEmpty() ? null : email;
+        return contato;
+    }
+
+    private static String vazioComoNulo(String pValor) {
+        return pValor == null || pValor.trim().isEmpty() ? null : pValor.trim();
+    }
+
+    static String getEmailUsuario(String pCodigoUsuario) {
+        String[] contato = getContatoUsuario(pCodigoUsuario);
+        return contato == null ? null : contato[0];
+    }
+
+    static String getTelefoneUsuario(String pCodigoUsuario) {
+        String[] contato = getContatoUsuario(pCodigoUsuario);
+        return contato == null ? null : contato[1];
     }
 
     static void registrar(EscutaAtendenteMatrixAbst pEscuta) {
@@ -175,8 +209,8 @@ public final class CentralAtendentesMatrix {
     }
 
     /**
-     * Remove as escutas recolhidas pelo GC (sessões que expiraram sem
-     * encerrar) e as pendências dos atendentes que ficaram sem sessão.
+     * Remove as escutas recolhidas pelo GC (sessões que expiraram sem encerrar)
+     * e as pendências dos atendentes que ficaram sem sessão.
      */
     static void limparEscutasInativas() {
         synchronized (LOCK) {
@@ -189,6 +223,29 @@ public final class CentralAtendentesMatrix {
                     it.remove();
                 }
             }
+        }
+    }
+
+    /**
+     * @param pCodigoUsuarioMatrix ex: {@code @joao.at:dominio.com.br}
+     * @return true se o usuário tem ao menos uma escuta ativa (sessão aberta)
+     */
+    public static boolean isUsuarioAtendimentoNaEscuta(String pCodigoUsuarioMatrix) {
+        if (pCodigoUsuarioMatrix == null) {
+            return false;
+        }
+        synchronized (LOCK) {
+            List<WeakReference<EscutaAtendenteMatrixAbst>> escutas = ASSINANTES.get(pCodigoUsuarioMatrix);
+            if (escutas == null) {
+                return false;
+            }
+            for (WeakReference<EscutaAtendenteMatrixAbst> ref : escutas) {
+                EscutaAtendenteMatrixAbst escuta = ref.get();
+                if (escuta != null && escuta.isAtivo()) {
+                    return true;
+                }
+            }
+            return false;
         }
     }
 
@@ -226,6 +283,7 @@ public final class CentralAtendentesMatrix {
             ATENDENTES_DA_SALA.clear();
             NOME_SALA.clear();
             ALIAS_SALA.clear();
+            ULTIMA_CARGA_MEMBROS.clear();
             PENDENTES.clear();
         }
     }
@@ -303,7 +361,7 @@ public final class CentralAtendentesMatrix {
     /**
      * O admin saiu da sala: ela deixa de ser monitorada.
      */
-    static void removerSala(String pSala) {
+    static void salaDeixouDeSerMonitorada(String pSala) {
         synchronized (LOCK) {
             Set<String> atendentes = ATENDENTES_DA_SALA.remove(pSala);
             if (atendentes != null) {
@@ -313,12 +371,57 @@ public final class CentralAtendentesMatrix {
             }
             NOME_SALA.remove(pSala);
             ALIAS_SALA.remove(pSala);
+            ULTIMA_CARGA_MEMBROS.remove(pSala);
         }
     }
 
-    static void mensagemRecebida(String pSala, String pRemetente, String pEventId, String pTexto, long pDataHora) {
+    /**
+     * Retira a notificação da sala para o atendente que a leu, e chama
+     * {@link EscutaAtendenteMatrixAbst#atualizacaoSala} das escutas dele com
+     * LIDA.
+     *
+     * Chamado pelo listener da sala. Senders que não são atendentes com escuta
+     * aberta (contatos, admin, atendentes sem sessão) são ignorados.
+     *
+     * @param pSala código da sala, ex: !abcdef:dominio.com.br
+     * @param pCodigoSender código do usuário que leu, ex:
+     * {@code @joao.at:dominio.com.br}
+     */
+    public static void removerSala(String pSala, String pCodigoSender) {
+        if (pSala == null || pCodigoSender == null || isAdmin(pCodigoSender) || isContato(pCodigoSender)) {
+            return;
+        }
+        synchronized (LOCK) {
+            if (!isUsuarioAtendimentoNaEscuta(pCodigoSender)) {
+                return;
+            }
+            if (!retirarPendencia(pCodigoSender, pSala, FabTipoAtualizacaoSalaAtendente.LIDA)) {
+                // sem pendência, mas a escuta ainda pode ter a janela da sala
+                despachar(pCodigoSender, new AtualizacaoSalaAtendente(FabTipoAtualizacaoSalaAtendente.LIDA,
+                        pCodigoSender, pSala, ALIAS_SALA.get(pSala), NOME_SALA.get(pSala),
+                        null, null, null, null, System.currentTimeMillis(), 0));
+            }
+        }
+    }
+
+    /**
+     * Mensagem recebida pelo listener da sala. Atualiza as janelas de chat
+     * pendentes dos atendentes da sala e chama
+     * {@link EscutaAtendenteMatrixAbst#atualizacaoSala} de cada escuta afetada.
+     *
+     * Mensagem de contato: NOVA_INTERACAO, ou NOVA_MENSAGEM quando o atendente
+     * já tem a sala pendente. Mensagem de atendente: RESPONDIDA para todos da
+     * sala.
+     *
+     * Quando a sala ainda não é conhecida (ex: antes da carga inicial do
+     * /sync), os membros são consultados no Matrix.
+     */
+    public static void mensagemRecebida(String pSala, String pRemetente, String pEventId, String pTexto, long pDataHora) {
         if (pSala == null || pRemetente == null || isAdmin(pRemetente)) {
             return;
+        }
+        if (isContato(pRemetente)) {
+            carregarMembrosSeDesconhecida(pSala);
         }
         synchronized (LOCK) {
             if (!isContato(pRemetente)) {
@@ -341,18 +444,69 @@ public final class CentralAtendentesMatrix {
                     pendentes = new HashMap<>(4);
                     PENDENTES.put(atendente, pendentes);
                 }
+                AtualizacaoSalaAtendente anterior = pendentes.get(pSala);
+                if (anterior != null && pEventId != null && pEventId.equals(anterior.getEventId())) {
+                    // evento reentregue pelo /sync: não conta de novo
+                    continue;
+                }
+                if (!ALIAS_SALA.containsKey(pSala)) {
+                    try {
+                        ComoChatSalaBean sala = RepositorioJanelasChatAtendimento.getServico().getSalaByCodigo(pSala);
+                        ALIAS_SALA.put(pSala, sala.getApelido());
+                        NOME_SALA.put(pSala, sala.getNome());
+                    } catch (ErroConexaoServicoChat ex) {
+                        Logger.getLogger(RepositorioJanelasChatAtendimento.class.getName()).log(Level.SEVERE, null, ex);
+                    }
+                }
                 AtualizacaoSalaAtendente atualizacao = new AtualizacaoSalaAtendente(
                         FabTipoAtualizacaoSalaAtendente.NOVA_INTERACAO, atendente,
                         pSala, ALIAS_SALA.get(pSala), NOME_SALA.get(pSala),
-                        pRemetente, getNomeUsuario(pRemetente), pTexto, pEventId, pDataHora);
-                // a pendência sempre guarda a última mensagem, mas só a primeira é despachada
-                if (pendentes.put(pSala, atualizacao) == null) {
-                    despachar(atendente, atualizacao);
-                }
+                        pRemetente, getNomeUsuario(pRemetente), pTexto, pEventId, pDataHora,
+                        anterior == null ? 1 : anterior.getQuantidadeMensagens() + 1);
+                // a pendência guarda a última mensagem, sempre como NOVA_INTERACAO
+                pendentes.put(pSala, atualizacao);
+                despachar(atendente, anterior == null ? atualizacao
+                        : atualizacao.comTipo(FabTipoAtualizacaoSalaAtendente.NOVA_MENSAGEM));
             }
         }
     }
 
+    /**
+     * Consulta os membros da sala no Matrix, fora do LOCK, quando nenhum
+     * atendente conhecido da sala tem escuta aberta: a sala ainda não foi
+     * carregada pelo /sync, ou um atendente entrou e o /sync ainda não
+     * processou o join. No máximo uma consulta por sala a cada
+     * {@link #INTERVALO_MINIMO_CARGA_MEMBROS}.
+     */
+    private static void carregarMembrosSeDesconhecida(String pSala) {
+        SincronizacaoAtendentesMatrix sinc;
+        synchronized (LOCK) {
+            if (ASSINANTES.isEmpty() || isAlgumAtendenteDaSalaNaEscuta(pSala)) {
+                return;
+            }
+            long agora = System.currentTimeMillis();
+            Long ultimaCarga = ULTIMA_CARGA_MEMBROS.get(pSala);
+            if (ultimaCarga != null && agora - ultimaCarga < INTERVALO_MINIMO_CARGA_MEMBROS) {
+                return;
+            }
+            ULTIMA_CARGA_MEMBROS.put(pSala, agora);
+            sinc = sincronizacao;
+        }
+        if (sinc == null) {
+            return;
+        }
+        Map<String, String> membros = sinc.carregarMembros(pSala);
+        if (membros == null) {
+            return;
+        }
+        for (Map.Entry<String, String> membro : membros.entrySet()) {
+            atualizarMembro(pSala, membro.getKey(), "join", membro.getValue());
+        }
+    }
+
+    /**
+     * Mensagem ou reação de atendente: RESPONDIDA para todos da sala.
+     */
     static void reacaoRecebida(String pSala, String pRemetente) {
         if (pSala == null || pRemetente == null || isAdmin(pRemetente) || isContato(pRemetente)) {
             return;
@@ -381,6 +535,19 @@ public final class CentralAtendentesMatrix {
     }
 
     // ------------------------------------------------ chamados dentro do LOCK
+    private static boolean isAlgumAtendenteDaSalaNaEscuta(String pSala) {
+        Set<String> atendentes = ATENDENTES_DA_SALA.get(pSala);
+        if (atendentes == null) {
+            return false;
+        }
+        for (String atendente : atendentes) {
+            if (ASSINANTES.containsKey(atendente)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private static String getNomeUsuario(String pCodigoUsuario) {
         String nome = NOME_USUARIO.get(pCodigoUsuario);
         if (nome != null) {
@@ -402,18 +569,23 @@ public final class CentralAtendentesMatrix {
         }
     }
 
-    private static void retirarPendencia(String pAtendente, String pSala, FabTipoAtualizacaoSalaAtendente pTipo) {
+    /**
+     * @return true se havia pendência (e a atualização foi despachada)
+     */
+    private static boolean retirarPendencia(String pAtendente, String pSala, FabTipoAtualizacaoSalaAtendente pTipo) {
         Map<String, AtualizacaoSalaAtendente> pendentes = PENDENTES.get(pAtendente);
         if (pendentes == null) {
-            return;
+            return false;
         }
         AtualizacaoSalaAtendente pendente = pendentes.remove(pSala);
         if (pendentes.isEmpty()) {
             PENDENTES.remove(pAtendente);
         }
-        if (pendente != null) {
-            despachar(pAtendente, pendente.comTipo(pTipo));
+        if (pendente == null) {
+            return false;
         }
+        despachar(pAtendente, pendente.comTipo(pTipo));
+        return true;
     }
 
     private static void despachar(String pAtendente, AtualizacaoSalaAtendente pAtualizacao) {
@@ -434,7 +606,10 @@ public final class CentralAtendentesMatrix {
         despacho.execute(() -> {
             for (EscutaAtendenteMatrixAbst escuta : escutas) {
                 try {
-                    escuta.atualizacaoSala(pAtualizacao);
+                    // a lista de janelas precisa estar atualizada antes do push
+                    if (escuta.atualizarJanelas(pAtualizacao)) {
+                        escuta.atualizacaoSalaSessaoUsuario();
+                    }
                 } catch (Throwable t) {
                     log(FabMensagens.ERRO, "Falha na escuta do atendente ao processar " + pAtualizacao
                             + ": " + t.getClass().getName() + ": " + t.getMessage());
