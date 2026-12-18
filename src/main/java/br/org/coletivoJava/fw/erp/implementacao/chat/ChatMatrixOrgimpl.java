@@ -546,6 +546,72 @@ public class ChatMatrixOrgimpl
         }
     }
 
+    private static final int NIVEL_PODER_DONO = 100;
+    private static final int NIVEL_PODER_MODERADOR = 50;
+
+    @Override
+    public boolean salaDefinirModeradores(ComoChatSalaBean pSala, List<String> pCodigosModeradores) throws ErroConexaoServicoChat {
+        if (pSala == null || pSala.getCodigoChat() == null) {
+            return false;
+        }
+        try {
+            ItfRespostaWebServiceSimples resposta = FabApiRestIntMatrixChatSalas.SALA_PERMICOES_VISUALIZAR
+                    .getAcao(pSala.getCodigoChat())
+                    .getResposta();
+            if (!resposta.isSucesso()) {
+                return false;
+            }
+            JsonObject original = resposta.getRespostaComoObjetoJson();
+            JsonObject usersAtual = original.getJsonObject("users");
+            String codigoAdmin = getCodigoUsuarioAdmin();
+
+            // O mapa "users" aceita qualquer user_id, mesmo de quem ainda não
+            // entrou na sala: o nível vale assim que o convite for aceito.
+            JsonObjectBuilder usersBuilder = Json.createObjectBuilder();
+            usersBuilder.add(codigoAdmin, NIVEL_PODER_DONO);
+            List<String> moderadores = new ArrayList<>();
+            if (pCodigosModeradores != null) {
+                for (String codigo : pCodigosModeradores) {
+                    if (!UtilCRCStringValidador.isNuloOuEmbranco(codigo)
+                            && !codigo.equals(codigoAdmin) && !moderadores.contains(codigo)) {
+                        moderadores.add(codigo);
+                        usersBuilder.add(codigo, NIVEL_PODER_MODERADOR);
+                    }
+                }
+            }
+            // Demais usuários mantêm níveis baixos; quem tinha poder de
+            // moderação e saiu da lista (ex.: atendente anterior) volta ao padrão.
+            if (usersAtual != null) {
+                for (String codigo : usersAtual.keySet()) {
+                    if (codigo.equals(codigoAdmin) || moderadores.contains(codigo)) {
+                        continue;
+                    }
+                    int nivel = usersAtual.getInt(codigo, 0);
+                    if (nivel < NIVEL_PODER_MODERADOR) {
+                        usersBuilder.add(codigo, nivel);
+                    }
+                }
+            }
+
+            JsonObjectBuilder finalBuilder = Json.createObjectBuilder(original);
+            finalBuilder.add("users", usersBuilder.build());
+            finalBuilder.add("invite", NIVEL_PODER_MODERADOR);
+            finalBuilder.add("kick", NIVEL_PODER_MODERADOR);
+            finalBuilder.add("ban", NIVEL_PODER_MODERADOR);
+
+            ItfRespostaWebServiceSimples resp = FabApiRestIntMatrixChatSalas.SALA_PERMICOES_ATUALIZAR
+                    .getAcao(pSala.getCodigoChat(), UtilCRCJson.getTextoByJsonObjeect(finalBuilder.build()))
+                    .getResposta();
+            if (!resp.isSucesso()) {
+                System.out.println("Falha definindo moderadores da sala " + pSala.getCodigoChat() + ": " + resp.getRespostaTexto());
+            }
+            return resp.isSucesso();
+        } catch (Throwable t) {
+            SBCore.RelatarErro(FabErro.SOLICITAR_REPARO, "Falha definindo moderadores da sala " + pSala.getCodigoChat(), t);
+            return false;
+        }
+    }
+
     @Override
     public ComoChatSalaBean getSalaRenomear(ComoChatSalaBean pSala, String pNovoNome) throws ErroConexaoServicoChat {
         FabApiRestIntMatrixChatSalas.SALA_RENOMEAR.getAcao(pSala.getCodigoChat(), pNovoNome);
